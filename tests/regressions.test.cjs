@@ -14,8 +14,13 @@ function startGame(saved) {
   const nodes = new Map();
   const noop = () => {};
   const drawingCalls = [];
+  const fillRectCalls = [];
   const drawing = new Proxy({}, {
-    get: (target, key) => key === 'scale' ? (...args) => drawingCalls.push(args) : noop
+    get: (target, key) => {
+      if (key === 'scale') return (...args) => drawingCalls.push(args);
+      if (key === 'fillRect') return (...args) => fillRectCalls.push(args);
+      return noop;
+    }
   });
   function element(id) {
     if (!nodes.has(id)) nodes.set(id, {
@@ -45,7 +50,8 @@ function startGame(saved) {
     run: code => context.inspectGame(code),
     json: code => JSON.parse(context.inspectGame(`JSON.stringify(${code})`)),
     saved: () => storage.get(SAVE_KEY),
-    drawingCalls
+    drawingCalls,
+    fillRectCalls
   };
 }
 
@@ -414,4 +420,46 @@ test('forest boars face the player and render the matching horizontal sprite ori
   assert.equal(result.facingLeft, -1, 'boar turns left when the player is to its left');
   assert.equal(result.facingRight, 1, 'boar turns right when the player is to its right');
   assert.deepEqual(game.drawingCalls, [[-1, 1], [1, 1]], 'sprite rendering mirrors around its center');
+});
+
+
+test('forest boar alternates its legs while chasing and settles when it stops', () => {
+  const game = startGame();
+  game.run(`
+    updateUI=()=>{}; saveQuietly=()=>{}; showToast=()=>{};
+    updateFurnaces=()=>{}; updateWeather=()=>{}; updateCombatEffects=()=>{};
+    tickWorldInteraction=()=>{}; audioEnvironment=()=>{}; updateMineButton=()=>{};
+    const boar=enemies.find(e=>e.kind==="forestBoar");
+    enemies=[boar]; moveTarget=null; move.x=0; move.y=0; keys.clear();
+    player.x=boar.x-200; player.y=boar.y; damageCooldown=100;
+    update(0.1);
+    globalThis.animBoar=boar;
+    globalThis.animBoarStartedWalking=boar.walking;
+    animTime=-boar.spawnX*.01/12;
+    drawForestBoar(boar);
+  `);
+
+  const legY = () => game.fillRectCalls
+    .filter(([x, y, width]) => [-14, 7, -7, 14].includes(x) && width === 5)
+    .map(([, y]) => y);
+  assert.equal(game.json('animBoarStartedWalking'), true, 'boar enters its walk cycle while chasing');
+  assert.deepEqual(legY(), [6, 5, 6, 5], 'legs begin in the neutral stride pose');
+
+  game.fillRectCalls.length = 0;
+  game.run(`
+    animTime=(Math.PI/2-animBoar.spawnX*.01)/12;
+    drawForestBoar(animBoar);
+  `);
+  assert.deepEqual(legY(), [4, 7, 8, 3], 'diagonal leg pairs alternate at the opposite stride pose');
+
+  game.fillRectCalls.length = 0;
+  game.run(`
+    player.x=animBoar.x+10; player.y=animBoar.y; damageCooldown=100;
+    update(0.1);
+    globalThis.animBoarStoppedWalking=animBoar.walking;
+    animTime=(Math.PI/2-animBoar.spawnX*.01)/12;
+    drawForestBoar(animBoar);
+  `);
+  assert.equal(game.json('animBoarStoppedWalking'), false, 'boar leaves the walk cycle inside attack range');
+  assert.deepEqual(legY(), [6, 5, 6, 5], 'idle legs remain still instead of sliding');
 });
