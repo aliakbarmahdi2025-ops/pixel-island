@@ -652,7 +652,7 @@ function makeEnemies() {
   const addBoar = (x,y) => enemies.push({
     id:"forest-boar-"+enemies.length,kind:"forestBoar",
     x,y,spawnX:x,spawnY:y,hp:3,max:3,alive:true,respawnTimer:0,
-    facing:player.x<x?-1:1
+    facing:player.x<x?-1:1,walking:false
   });
   for(const [x,y] of FOREST_BOAR_SPAWN_CANDIDATES){
     if(!isSafeForestBoarSpawn(x,y,null,220,300))continue;
@@ -1835,13 +1835,14 @@ function update(dt) {
   const activeEnemies = templeMode ? templeEnemies : (caveMode || homeInterior || townMode) ? (caveMode ? caveEnemies : []) : enemies;
   for(const enemy of activeEnemies){
     if(!enemy.alive){
+      if(enemy.kind==="forestBoar")enemy.walking=false;
       enemy.respawnTimer = Math.max(0, enemy.respawnTimer - dt);
       if(enemy.respawnTimer <= 0 && enemy.kind!=="templeBoss"){
         if(enemy.kind==="forestBoar"){
           const spawn=findForestBoarRespawnPosition(enemy);
           if(spawn){
             enemy.spawnX=spawn.x;enemy.spawnY=spawn.y;
-            enemy.alive=true;enemy.hp=enemy.max;enemy.x=spawn.x;enemy.y=spawn.y;
+            enemy.alive=true;enemy.hp=enemy.max;enemy.x=spawn.x;enemy.y=spawn.y;enemy.walking=false;
           }
         }else{
           enemy.alive=true;enemy.hp=enemy.max;enemy.x=enemy.spawnX;enemy.y=enemy.spawnY;
@@ -1850,14 +1851,20 @@ function update(dt) {
       continue;
     }
     const ex=player.x-enemy.x,ey=player.y-enemy.y,distance=Math.hypot(ex,ey)||1;
-    if(enemy.kind==="forestBoar"&&Math.abs(ex)>2)enemy.facing=ex<0?-1:1;
+    if(enemy.kind==="forestBoar"){
+      enemy.walking=false;
+      if(Math.abs(ex)>2)enemy.facing=ex<0?-1:1;
+    }
     let chaseSpeed = templeMode ? 56+templeFloor*6+(enemy.kind==="templeBoss"?12:0) : caveMode ? 48 : 72;
     if(enemy.kind==="worm")chaseSpeed=62;
     if(enemy.kind==="forestBoar")chaseSpeed=58;
     if(enemy.kind==="fairy"){chaseSpeed=48;enemy.y+=Math.sin(animTime*4+enemy.spawnX*.01)*13*dt;}
     if(enemy.kind==="mimic")chaseSpeed=34;
     const attackRange=enemy.kind==="fairy"?48:enemy.kind==="mimic"?42:30;
-    if(distance<300&&distance>attackRange){enemy.x+=ex/distance*chaseSpeed*dt;enemy.y+=ey/distance*chaseSpeed*dt;}
+    if(distance<300&&distance>attackRange){
+      if(enemy.kind==="forestBoar")enemy.walking=true;
+      enemy.x+=ex/distance*chaseSpeed*dt;enemy.y+=ey/distance*chaseSpeed*dt;
+    }
     else if(distance<=attackRange&&damageCooldown<=0){
       const armorLevel=Math.max(0,Math.min(2,player.armorLevel||0));
       const baseDamage=templeMode?(enemy.kind==="templeBoss"?1.15+templeFloor*.24:.8+templeFloor*.13):enemy.kind==="mimic"?2.4:enemy.kind==="fairy"?1.5:enemy.kind==="worm"?1.2:1;
@@ -3548,10 +3555,17 @@ function drawRock(r) {
  ctx.strokeStyle="rgba(25,36,33,.55)";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x+1,y-12);ctx.lineTo(x-2,y-7);ctx.lineTo(x+1,y-3);ctx.stroke();
 }
 function drawForestBoar(e) {
-  const x=e.x-camera.x,y=e.y-camera.y,bob=Math.sin(animTime*4+e.spawnX*.01)*1.2,facing=e.facing===-1?-1:1;
+  const x=e.x-camera.x,y=e.y-camera.y,phase=animTime*12+e.spawnX*.01;
+  const stride=e.walking?Math.round(Math.sin(phase)*2):0;
+  const bob=e.walking?Math.round(Math.abs(Math.sin(phase))*1.4):0;
+  const facing=e.facing===-1?-1:1;
+  const rearFar=-stride,rearNear=stride,frontFar=stride,frontNear=-stride;
   ctx.fillStyle="rgba(10,18,12,.34)";
   ctx.beginPath();ctx.ellipse(x,y+13,23,7,0,0,Math.PI*2);ctx.fill();
   ctx.save();ctx.translate(x,y+bob);ctx.scale(facing,1);
+  // Far legs sit behind the body; the diagonal pair alternates during the trot.
+  ctx.fillStyle="#30251d";
+  ctx.fillRect(-14,6+rearFar,5,10);ctx.fillRect(7,5+frontFar,5,11);
   ctx.fillStyle="#332a22";ctx.fillRect(-19,-11,34,20);
   ctx.fillStyle="#62442f";ctx.fillRect(-16,-17,27,12);
   ctx.fillStyle="#80583a";ctx.fillRect(-11,-18,16,5);
@@ -3561,8 +3575,12 @@ function drawForestBoar(e) {
   ctx.fillStyle="#2b241f";ctx.fillRect(8,-25,7,10);ctx.fillRect(16,-23,6,8);
   ctx.fillStyle="#e8d7b4";ctx.fillRect(18,-4,3,6);
   ctx.fillStyle="#f0d18a";ctx.fillRect(15,-15,3,3);
-  ctx.fillStyle="#30251d";ctx.fillRect(-14,6,6,10);ctx.fillRect(-2,6,6,10);ctx.fillRect(12,5,6,11);
-  ctx.fillStyle="#8b6240";ctx.fillRect(-14,7,4,3);ctx.fillRect(-2,7,4,3);ctx.fillRect(12,6,4,3);
+  // Near legs move opposite the far pair, with small pixel-stepped hoof highlights.
+  ctx.fillStyle="#493326";
+  ctx.fillRect(-7,6+rearNear,5,10);ctx.fillRect(14,5+frontNear,5,11);
+  ctx.fillStyle="#8b6240";
+  ctx.fillRect(-14,7+rearFar,3,3);ctx.fillRect(7,6+frontFar,3,3);
+  ctx.fillRect(-7,7+rearNear,3,3);ctx.fillRect(14,6+frontNear,3,3);
   ctx.restore();
   ctx.fillStyle="#1c211c";ctx.fillRect(x-20,y-31,40,5);
   ctx.fillStyle="#d86f58";ctx.fillRect(x-19,y-30,38*Math.max(0,e.hp/e.max),3);
