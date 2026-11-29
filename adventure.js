@@ -652,7 +652,7 @@ function makeEnemies() {
   const addBoar = (x,y) => enemies.push({
     id:"forest-boar-"+enemies.length,kind:"forestBoar",
     x,y,spawnX:x,spawnY:y,hp:3,max:3,alive:true,respawnTimer:0,
-    facing:player.x<x?-1:1,walking:false
+    facing:player.x<x?-1:1,walking:false,hitFlashTimer:0
   });
   for(const [x,y] of FOREST_BOAR_SPAWN_CANDIDATES){
     if(!isSafeForestBoarSpawn(x,y,null,220,300))continue;
@@ -1192,6 +1192,7 @@ function attack(targetId=null) {
   if (!useEnergy(2)) return;
   const damage = player.attackPower+(restaurantBuffs.attack>0?1:0);
   target.hp -= damage;
+  if(target.kind==="forestBoar")target.hitFlashTimer=0.16;
   spawnDamageText(target.x, target.y - 40, "-" + damage, "#ff6b6b");
   spawnHitSpark(target.x, target.y);
   screenShake = 8;
@@ -1834,6 +1835,7 @@ function update(dt) {
   if(debuffChanged)updateDebuffUI();
   const activeEnemies = templeMode ? templeEnemies : (caveMode || homeInterior || townMode) ? (caveMode ? caveEnemies : []) : enemies;
   for(const enemy of activeEnemies){
+    if(enemy.hitFlashTimer>0)enemy.hitFlashTimer=Math.max(0,enemy.hitFlashTimer-dt);
     if(!enemy.alive){
       if(enemy.kind==="forestBoar")enemy.walking=false;
       enemy.respawnTimer = Math.max(0, enemy.respawnTimer - dt);
@@ -1842,7 +1844,7 @@ function update(dt) {
           const spawn=findForestBoarRespawnPosition(enemy);
           if(spawn){
             enemy.spawnX=spawn.x;enemy.spawnY=spawn.y;
-            enemy.alive=true;enemy.hp=enemy.max;enemy.x=spawn.x;enemy.y=spawn.y;enemy.walking=false;
+            enemy.alive=true;enemy.hp=enemy.max;enemy.x=spawn.x;enemy.y=spawn.y;enemy.walking=false;enemy.hitFlashTimer=0;
           }
         }else{
           enemy.alive=true;enemy.hp=enemy.max;enemy.x=enemy.spawnX;enemy.y=enemy.spawnY;
@@ -3554,8 +3556,13 @@ function drawRock(r) {
  ctx.fillStyle="#303b38";ctx.fillRect(x-3,y-5,2,7);ctx.fillRect(x+13,y-7,2,4);
  ctx.strokeStyle="rgba(25,36,33,.55)";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x+1,y-12);ctx.lineTo(x-2,y-7);ctx.lineTo(x+1,y-3);ctx.stroke();
 }
+const FOREST_BOAR_PALETTES = {
+  normal:{farLeg:"#30251d",bodyDark:"#332a22",body:"#62442f",bodyLight:"#80583a",head:"#4a3326",snout:"#6b4930",nose:"#3b2b22",ear:"#2b241f",tusk:"#e8d7b4",eye:"#f0d18a",nearLeg:"#493326",hoof:"#8b6240"},
+  hit:{farLeg:"#c9a68e",bodyDark:"#b08d76",body:"#e4c2a5",bodyLight:"#f1d9bf",head:"#c49f84",snout:"#dfb99a",nose:"#765d4e",ear:"#9c7a64",tusk:"#fff0cf",eye:"#fff2c2",nearLeg:"#b58f77",hoof:"#ead0b4"}
+};
 function drawForestBoar(e) {
   const x=e.x-camera.x,y=e.y-camera.y,phase=animTime*12+e.spawnX*.01;
+  const palette=(e.hitFlashTimer||0)>0?FOREST_BOAR_PALETTES.hit:FOREST_BOAR_PALETTES.normal;
   const stride=e.walking?Math.round(Math.sin(phase)*2):0;
   const bob=e.walking?Math.round(Math.abs(Math.sin(phase))*1.4):0;
   const facing=e.facing===-1?-1:1;
@@ -3564,21 +3571,21 @@ function drawForestBoar(e) {
   ctx.beginPath();ctx.ellipse(x,y+13,23,7,0,0,Math.PI*2);ctx.fill();
   ctx.save();ctx.translate(x,y+bob);ctx.scale(facing,1);
   // Far legs sit behind the body; the diagonal pair alternates during the trot.
-  ctx.fillStyle="#30251d";
+  ctx.fillStyle=palette.farLeg;
   ctx.fillRect(-14,6+rearFar,5,10);ctx.fillRect(7,5+frontFar,5,11);
-  ctx.fillStyle="#332a22";ctx.fillRect(-19,-11,34,20);
-  ctx.fillStyle="#62442f";ctx.fillRect(-16,-17,27,12);
-  ctx.fillStyle="#80583a";ctx.fillRect(-11,-18,16,5);
-  ctx.fillStyle="#4a3326";ctx.fillRect(7,-17,15,15);
-  ctx.fillStyle="#6b4930";ctx.fillRect(15,-13,10,9);
-  ctx.fillStyle="#3b2b22";ctx.fillRect(19,-9,8,5);
-  ctx.fillStyle="#2b241f";ctx.fillRect(8,-25,7,10);ctx.fillRect(16,-23,6,8);
-  ctx.fillStyle="#e8d7b4";ctx.fillRect(18,-4,3,6);
-  ctx.fillStyle="#f0d18a";ctx.fillRect(15,-15,3,3);
+  ctx.fillStyle=palette.bodyDark;ctx.fillRect(-19,-11,34,20);
+  ctx.fillStyle=palette.body;ctx.fillRect(-16,-17,27,12);
+  ctx.fillStyle=palette.bodyLight;ctx.fillRect(-11,-18,16,5);
+  ctx.fillStyle=palette.head;ctx.fillRect(7,-17,15,15);
+  ctx.fillStyle=palette.snout;ctx.fillRect(15,-13,10,9);
+  ctx.fillStyle=palette.nose;ctx.fillRect(19,-9,8,5);
+  ctx.fillStyle=palette.ear;ctx.fillRect(8,-25,7,10);ctx.fillRect(16,-23,6,8);
+  ctx.fillStyle=palette.tusk;ctx.fillRect(18,-4,3,6);
+  ctx.fillStyle=palette.eye;ctx.fillRect(15,-15,3,3);
   // Near legs move opposite the far pair, with small pixel-stepped hoof highlights.
-  ctx.fillStyle="#493326";
+  ctx.fillStyle=palette.nearLeg;
   ctx.fillRect(-7,6+rearNear,5,10);ctx.fillRect(14,5+frontNear,5,11);
-  ctx.fillStyle="#8b6240";
+  ctx.fillStyle=palette.hoof;
   ctx.fillRect(-14,7+rearFar,3,3);ctx.fillRect(7,6+frontFar,3,3);
   ctx.fillRect(-7,7+rearNear,3,3);ctx.fillRect(14,6+frontNear,3,3);
   ctx.restore();
