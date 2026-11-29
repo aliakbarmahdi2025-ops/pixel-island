@@ -15,11 +15,17 @@ function startGame(saved) {
   const noop = () => {};
   const drawingCalls = [];
   const fillRectCalls = [];
+  const fillStyleCalls = [];
   const drawing = new Proxy({}, {
     get: (target, key) => {
       if (key === 'scale') return (...args) => drawingCalls.push(args);
       if (key === 'fillRect') return (...args) => fillRectCalls.push(args);
       return noop;
+    },
+    set: (target, key, value) => {
+      if (key === 'fillStyle') fillStyleCalls.push(value);
+      target[key] = value;
+      return true;
     }
   });
   function element(id) {
@@ -51,7 +57,8 @@ function startGame(saved) {
     json: code => JSON.parse(context.inspectGame(`JSON.stringify(${code})`)),
     saved: () => storage.get(SAVE_KEY),
     drawingCalls,
-    fillRectCalls
+    fillRectCalls,
+    fillStyleCalls
   };
 }
 
@@ -462,4 +469,48 @@ test('forest boar alternates its legs while chasing and settles when it stops', 
   `);
   assert.equal(game.json('animBoarStoppedWalking'), false, 'boar leaves the walk cycle inside attack range');
   assert.deepEqual(legY(), [6, 5, 6, 5], 'idle legs remain still instead of sliding');
+});
+
+
+test('forest boar briefly flashes after taking damage and returns to its normal palette', () => {
+  const game = startGame();
+  game.run(`
+    updateUI=()=>{}; saveQuietly=()=>{}; showToast=()=>{};
+    playGameSound=()=>{}; triggerPlayerAction=()=>{}; useEnergy=()=>true;
+    spawnDamageText=()=>{}; spawnHitSpark=()=>{};
+    updateFurnaces=()=>{}; updateWeather=()=>{}; updateCombatEffects=()=>{};
+    tickWorldInteraction=()=>{}; audioEnvironment=()=>{}; updateMineButton=()=>{};
+    const boar=enemies.find(e=>e.kind==="forestBoar");
+    enemies=[boar]; moveTarget=null; move.x=0; move.y=0; keys.clear();
+    player.x=boar.x-50; player.y=boar.y; player.attackPower=1;
+    attackCooldown=0; damageCooldown=100;
+    globalThis.hitBoarRef=boar;
+    attack(boar.id);
+    globalThis.hitTimerOnImpact=boar.hitFlashTimer;
+    globalThis.hpAfterImpact=boar.hp;
+    drawForestBoar(boar);
+  `);
+
+  assert.equal(game.json('hitTimerOnImpact'), 0.16, 'a hit starts a short 160ms flash');
+  assert.equal(game.json('hpAfterImpact'), 2, 'the flash does not alter normal damage');
+  assert.ok(game.fillStyleCalls.includes('#e4c2a5'), 'the boar uses the bright hit palette immediately');
+
+  game.fillStyleCalls.length = 0;
+  game.run(`
+    update(0.08);
+    globalThis.hitTimerMid=hitBoarRef.hitFlashTimer;
+    drawForestBoar(hitBoarRef);
+  `);
+  assert.ok(Math.abs(game.json('hitTimerMid') - 0.08) < 1e-9, 'the flash timer decreases with game time');
+  assert.ok(game.fillStyleCalls.includes('#e4c2a5'), 'the bright palette remains during the flash');
+
+  game.fillStyleCalls.length = 0;
+  game.run(`
+    update(0.1);
+    globalThis.hitTimerExpired=hitBoarRef.hitFlashTimer;
+    drawForestBoar(hitBoarRef);
+  `);
+  assert.equal(game.json('hitTimerExpired'), 0, 'the flash expires without leaving stale state');
+  assert.ok(game.fillStyleCalls.includes('#62442f'), 'the normal boar palette is restored');
+  assert.equal(game.fillStyleCalls.includes('#e4c2a5'), false, 'the bright palette is no longer drawn');
 });
