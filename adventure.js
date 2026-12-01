@@ -652,7 +652,7 @@ function makeEnemies() {
   const addBoar = (x,y) => enemies.push({
     id:"forest-boar-"+enemies.length,kind:"forestBoar",
     x,y,spawnX:x,spawnY:y,hp:3,max:3,alive:true,respawnTimer:0,
-    facing:player.x<x?-1:1,walking:false,hitFlashTimer:0
+    facing:player.x<x?-1:1,walking:false,hitFlashTimer:0,defeatTimer:0
   });
   for(const [x,y] of FOREST_BOAR_SPAWN_CANDIDATES){
     if(!isSafeForestBoarSpawn(x,y,null,220,300))continue;
@@ -1192,7 +1192,14 @@ function attack(targetId=null) {
   if (!useEnergy(2)) return;
   const damage = player.attackPower+(restaurantBuffs.attack>0?1:0);
   target.hp -= damage;
-  if(target.kind==="forestBoar")target.hitFlashTimer=0.16;
+  if(target.kind==="forestBoar"){
+    if(target.hp<=0){
+      target.hitFlashTimer=0;
+      target.defeatTimer=FOREST_BOAR_DEFEAT_DURATION;
+    }else{
+      target.hitFlashTimer=0.16;
+    }
+  }
   spawnDamageText(target.x, target.y - 40, "-" + damage, "#ff6b6b");
   spawnHitSpark(target.x, target.y);
   screenShake = 8;
@@ -1835,6 +1842,8 @@ function update(dt) {
   if(debuffChanged)updateDebuffUI();
   const activeEnemies = templeMode ? templeEnemies : (caveMode || homeInterior || townMode) ? (caveMode ? caveEnemies : []) : enemies;
   for(const enemy of activeEnemies){
+    if(enemy.kind==="forestBoar"&&enemy.defeatTimer>0)
+      enemy.defeatTimer=Math.max(0,enemy.defeatTimer-dt);
     if(enemy.hitFlashTimer>0)enemy.hitFlashTimer=Math.max(0,enemy.hitFlashTimer-dt);
     if(!enemy.alive){
       if(enemy.kind==="forestBoar")enemy.walking=false;
@@ -1844,7 +1853,7 @@ function update(dt) {
           const spawn=findForestBoarRespawnPosition(enemy);
           if(spawn){
             enemy.spawnX=spawn.x;enemy.spawnY=spawn.y;
-            enemy.alive=true;enemy.hp=enemy.max;enemy.x=spawn.x;enemy.y=spawn.y;enemy.walking=false;enemy.hitFlashTimer=0;
+            enemy.alive=true;enemy.hp=enemy.max;enemy.x=spawn.x;enemy.y=spawn.y;enemy.walking=false;enemy.hitFlashTimer=0;enemy.defeatTimer=0;
           }
         }else{
           enemy.alive=true;enemy.hp=enemy.max;enemy.x=enemy.spawnX;enemy.y=enemy.spawnY;
@@ -3556,20 +3565,33 @@ function drawRock(r) {
  ctx.fillStyle="#303b38";ctx.fillRect(x-3,y-5,2,7);ctx.fillRect(x+13,y-7,2,4);
  ctx.strokeStyle="rgba(25,36,33,.55)";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x+1,y-12);ctx.lineTo(x-2,y-7);ctx.lineTo(x+1,y-3);ctx.stroke();
 }
+const FOREST_BOAR_DEFEAT_DURATION = 0.52;
 const FOREST_BOAR_PALETTES = {
   normal:{farLeg:"#30251d",bodyDark:"#332a22",body:"#62442f",bodyLight:"#80583a",head:"#4a3326",snout:"#6b4930",nose:"#3b2b22",ear:"#2b241f",tusk:"#e8d7b4",eye:"#f0d18a",nearLeg:"#493326",hoof:"#8b6240"},
   hit:{farLeg:"#c9a68e",bodyDark:"#b08d76",body:"#e4c2a5",bodyLight:"#f1d9bf",head:"#c49f84",snout:"#dfb99a",nose:"#765d4e",ear:"#9c7a64",tusk:"#fff0cf",eye:"#fff2c2",nearLeg:"#b58f77",hoof:"#ead0b4"}
 };
+function isForestBoarRenderable(e) {
+  return e.kind==="forestBoar"&&(e.alive||(e.defeatTimer||0)>0);
+}
 function drawForestBoar(e) {
   const x=e.x-camera.x,y=e.y-camera.y,phase=animTime*12+e.spawnX*.01;
+  const defeated=!e.alive&&(e.defeatTimer||0)>0;
+  const progress=defeated?Math.max(0,Math.min(1,1-e.defeatTimer/FOREST_BOAR_DEFEAT_DURATION)):0;
+  const alpha=defeated?Math.max(.12,1-progress*.88):1;
   const palette=(e.hitFlashTimer||0)>0?FOREST_BOAR_PALETTES.hit:FOREST_BOAR_PALETTES.normal;
   const stride=e.walking?Math.round(Math.sin(phase)*2):0;
   const bob=e.walking?Math.round(Math.abs(Math.sin(phase))*1.4):0;
   const facing=e.facing===-1?-1:1;
   const rearFar=-stride,rearNear=stride,frontFar=stride,frontNear=-stride;
+  ctx.save();ctx.globalAlpha=alpha*.52;
   ctx.fillStyle="rgba(10,18,12,.34)";
   ctx.beginPath();ctx.ellipse(x,y+13,23,7,0,0,Math.PI*2);ctx.fill();
-  ctx.save();ctx.translate(x,y+bob);ctx.scale(facing,1);
+  ctx.restore();
+  ctx.save();ctx.globalAlpha=alpha;
+  ctx.translate(x,y+bob+progress*5);
+  if(defeated)ctx.rotate((facing===-1?-1:1)*progress*.95);
+  ctx.scale(facing,1);
+  if(defeated)ctx.scale(1,1-progress*.42);
   // Far legs sit behind the body; the diagonal pair alternates during the trot.
   ctx.fillStyle=palette.farLeg;
   ctx.fillRect(-14,6+rearFar,5,10);ctx.fillRect(7,5+frontFar,5,11);
@@ -3589,8 +3611,10 @@ function drawForestBoar(e) {
   ctx.fillRect(-14,7+rearFar,3,3);ctx.fillRect(7,6+frontFar,3,3);
   ctx.fillRect(-7,7+rearNear,3,3);ctx.fillRect(14,6+frontNear,3,3);
   ctx.restore();
-  ctx.fillStyle="#1c211c";ctx.fillRect(x-20,y-31,40,5);
-  ctx.fillStyle="#d86f58";ctx.fillRect(x-19,y-30,38*Math.max(0,e.hp/e.max),3);
+  if(e.alive){
+    ctx.fillStyle="#1c211c";ctx.fillRect(x-20,y-31,40,5);
+    ctx.fillStyle="#d86f58";ctx.fillRect(x-19,y-30,38*Math.max(0,e.hp/e.max),3);
+  }
 }
 
 function drawIron(r) {
@@ -4260,7 +4284,7 @@ function draw() {
     else if(MINE_ORES[r.type]) drawOreNode(r);
   }
   const visibleEnemies = caveMode ? caveEnemies : enemies;
-  for(const e of visibleEnemies){if(!e.alive)continue;if(e.x<camera.x-60||e.x>camera.x+viewW+60||e.y<camera.y-60||e.y>camera.y+viewH+60)continue;if(e.kind==="slime")drawSlime(e);else if(e.kind==="mimic")drawMimic(e);else if(e.kind==="worm")drawWorm(e);else if(e.kind==="fairy")drawFairy(e);else if(e.kind==="forestBoar")drawForestBoar(e);else drawCrystalGuardian(e);}
+  for(const e of visibleEnemies){if(!e.alive&&!isForestBoarRenderable(e))continue;if(e.x<camera.x-60||e.x>camera.x+viewW+60||e.y<camera.y-60||e.y>camera.y+viewH+60)continue;if(e.kind==="slime")drawSlime(e);else if(e.kind==="mimic")drawMimic(e);else if(e.kind==="worm")drawWorm(e);else if(e.kind==="fairy")drawFairy(e);else if(e.kind==="forestBoar"&&isForestBoarRenderable(e))drawForestBoar(e);else if(e.alive)drawCrystalGuardian(e);}
   drawLootDrops();
   if(!caveMode) drawForestNpc();
   if(!caveMode){const sx=2310-camera.x,sy=900-camera.y;ctx.fillStyle="#65452c";ctx.fillRect(sx-4,sy-2,8,50);ctx.fillStyle="#b77b3e";ctx.fillRect(sx-43,sy-38,86,34);ctx.strokeStyle="#f0d49a";ctx.lineWidth=3;ctx.strokeRect(sx-43,sy-38,86,34);ctx.fillStyle="#fff0c2";ctx.font="bold 13px Tahoma";ctx.textAlign="center";ctx.fillText("شهر سبز",sx,sy-16);ctx.textAlign="start";}

@@ -14,16 +14,20 @@ function startGame(saved) {
   const nodes = new Map();
   const noop = () => {};
   const drawingCalls = [];
+  const rotateCalls = [];
+  const alphaCalls = [];
   const fillRectCalls = [];
   const fillStyleCalls = [];
   const drawing = new Proxy({}, {
     get: (target, key) => {
       if (key === 'scale') return (...args) => drawingCalls.push(args);
+      if (key === 'rotate') return angle => rotateCalls.push(angle);
       if (key === 'fillRect') return (...args) => fillRectCalls.push(args);
       return noop;
     },
     set: (target, key, value) => {
       if (key === 'fillStyle') fillStyleCalls.push(value);
+      if (key === 'globalAlpha') alphaCalls.push(value);
       target[key] = value;
       return true;
     }
@@ -57,6 +61,8 @@ function startGame(saved) {
     json: code => JSON.parse(context.inspectGame(`JSON.stringify(${code})`)),
     saved: () => storage.get(SAVE_KEY),
     drawingCalls,
+    rotateCalls,
+    alphaCalls,
     fillRectCalls,
     fillStyleCalls
   };
@@ -513,4 +519,66 @@ test('forest boar briefly flashes after taking damage and returns to its normal 
   assert.equal(game.json('hitTimerExpired'), 0, 'the flash expires without leaving stale state');
   assert.ok(game.fillStyleCalls.includes('#62442f'), 'the normal boar palette is restored');
   assert.equal(game.fillStyleCalls.includes('#e4c2a5'), false, 'the bright palette is no longer drawn');
+});
+
+
+test('defeated forest boar plays a brief fall-and-fade before disappearing', () => {
+  const game = startGame();
+  game.run(`
+    updateUI=()=>{}; saveQuietly=()=>{}; showToast=()=>{};
+    playGameSound=()=>{}; triggerPlayerAction=()=>{}; useEnergy=()=>true;
+    spawnDamageText=()=>{}; spawnHitSpark=()=>{};
+    updateFurnaces=()=>{}; updateWeather=()=>{}; updateCombatEffects=()=>{};
+    tickWorldInteraction=()=>{}; audioEnvironment=()=>{}; updateMineButton=()=>{};
+    const boar=enemies.find(e=>e.kind==="forestBoar");
+    enemies=[boar]; player.x=boar.x-50; player.y=boar.y;
+    player.attackPower=3; attackCooldown=0; damageCooldown=100;
+    globalThis.defeatedBoar=boar;
+    attack(boar.id);
+    globalThis.defeatStart={
+      alive:boar.alive,timer:boar.defeatTimer,respawn:boar.respawnTimer,
+      renderable:isForestBoarRenderable(boar)
+    };
+  `);
+  assert.deepEqual(game.json('defeatStart'), {
+    alive:false,timer:0.52,respawn:18,renderable:true
+  }, 'a defeated boar remains renderable only for its short animation window');
+
+  game.fillStyleCalls.length=0;
+  game.rotateCalls.length=0;
+  game.alphaCalls.length=0;
+  game.run(`
+    update(0.26);
+    drawForestBoar(defeatedBoar);
+    globalThis.defeatMid={
+      timer:defeatedBoar.defeatTimer,
+      renderable:isForestBoarRenderable(defeatedBoar)
+    };
+  `);
+  const mid=game.json('defeatMid');
+  assert.ok(Math.abs(mid.timer-0.26)<1e-9);
+  assert.equal(mid.renderable,true);
+  assert.ok(game.rotateCalls.some(angle=>Math.abs(angle)>0.4),
+    'the boar tilts as the defeat animation progresses');
+  assert.ok(game.alphaCalls.some(alpha=>alpha>0&&alpha<1),
+    'the boar and its shadow fade during the animation');
+  assert.equal(game.fillStyleCalls.includes('#1c211c'),false,
+    'the health bar is hidden after defeat');
+
+  game.run(`
+    update(0.26);
+    globalThis.defeatEnd={
+      timer:defeatedBoar.defeatTimer,
+      renderable:isForestBoarRenderable(defeatedBoar),
+      respawn:defeatedBoar.respawnTimer
+    };
+  `);
+  const end=game.json('defeatEnd');
+  assert.equal(end.timer,0);
+  assert.equal(end.renderable,false,
+    'the defeated boar is no longer drawn after the animation ends');
+  assert.ok(end.respawn>17&&end.respawn<18,
+    'the existing respawn delay continues independently');
+  assert.equal(game.saved().includes('defeatTimer'),false,
+    'the visual-only animation does not add fields to saved data');
 });
