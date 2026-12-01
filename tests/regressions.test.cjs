@@ -525,7 +525,7 @@ test('forest boar briefly flashes after taking damage and returns to its normal 
 test('defeated forest boar plays a brief fall-and-fade before disappearing', () => {
   const game = startGame();
   game.run(`
-    updateUI=()=>{}; saveQuietly=()=>{}; showToast=()=>{};
+    updateUI=()=>{}; showToast=()=>{};
     playGameSound=()=>{}; triggerPlayerAction=()=>{}; useEnergy=()=>true;
     spawnDamageText=()=>{}; spawnHitSpark=()=>{};
     updateFurnaces=()=>{}; updateWeather=()=>{}; updateCombatEffects=()=>{};
