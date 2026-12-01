@@ -618,9 +618,55 @@ if(caveMode&&Math.hypot(player.x-800,player.y-1080)<8){player.x=800;player.y=101
 makeWorld();
 makeCave();
 if(caveMode&&!mineMode){caveMode=false;player.x=caveReturn.x;player.y=caveReturn.y;}
+const FOREST_BOAR_SPAWN_CANDIDATES = [
+  [1480,690],[1760,1170],[2200,1240],[1280,1380],
+  [2400,600],[900,1300],[2500,1400],[1600,1800],
+  [1980,700],[1150,1450],[2320,1550]
+];
+function isSafeForestBoarSpawn(x,y,ignoreEnemy=null,minPlayerDistance=150,minBoarDistance=160) {
+  return Math.hypot(x-playerHome.x,y-playerHome.y)>230 &&
+    Math.hypot(x-samanHome.x,y-samanHome.y)>230 &&
+    Math.hypot(x-forestNpc.x,y-forestNpc.y)>170 &&
+    Math.hypot(x-2310,y-900)>190 &&
+    Math.hypot(x-1800,y-1640)>190 &&
+    Math.hypot(x-CHEST_POS.x,y-CHEST_POS.y)>150 &&
+    Math.hypot(x-LIVESTOCK_PEN.x,y-LIVESTOCK_PEN.y)>190 &&
+    Math.hypot(x-2525,y-1710)>180 &&
+    Math.abs(x-2700)>140 &&
+    Math.hypot(x-player.x,y-player.y)>=minPlayerDistance &&
+    !resources.some(r=>Math.hypot(x-r.x,y-r.y)<58) &&
+    !farmPlots.some(p=>Math.hypot(x-p.x,y-p.y)<100) &&
+    !furnaces.some(f=>Math.hypot(x-f.x,y-f.y)<100) &&
+    !enemies.some(e=>e!==ignoreEnemy&&e.alive&&Math.hypot(x-e.x,y-e.y)<minBoarDistance);
+}
+function findForestBoarRespawnPosition(enemy) {
+  const candidates = [[enemy.spawnX,enemy.spawnY],...FOREST_BOAR_SPAWN_CANDIDATES];
+  for(const [x,y] of candidates){
+    if(isSafeForestBoarSpawn(x,y,enemy,150,160))return {x,y};
+  }
+  return null;
+}
 function makeEnemies() {
-  // Slimes no longer spawn in the forest; they live in the cave now.
+  // Stage 71 — deterministic forest encounters, clear of landmarks and saved farm objects.
   enemies = [];
+  const addBoar = (x,y) => enemies.push({
+    id:"forest-boar-"+enemies.length,kind:"forestBoar",
+    x,y,spawnX:x,spawnY:y,hp:3,max:3,alive:true,respawnTimer:0,
+    facing:player.x<x?-1:1,walking:false,hitFlashTimer:0,defeatTimer:0
+  });
+  for(const [x,y] of FOREST_BOAR_SPAWN_CANDIDATES){
+    if(!isSafeForestBoarSpawn(x,y,null,220,300))continue;
+    addBoar(x,y);
+    if(enemies.length===3)break;
+  }
+  // Fallback for saved positions that overlap the preferred spawn candidates.
+  if(enemies.length<3){
+    for(const [x,y] of FOREST_BOAR_SPAWN_CANDIDATES){
+      if(!isSafeForestBoarSpawn(x,y,null,150,300))continue;
+      addBoar(x,y);
+      if(enemies.length===3)break;
+    }
+  }
 }
 makeEnemies();
 if(templeMode)createTempleEnemies();
@@ -1146,6 +1192,14 @@ function attack(targetId=null) {
   if (!useEnergy(2)) return;
   const damage = player.attackPower+(restaurantBuffs.attack>0?1:0);
   target.hp -= damage;
+  if(target.kind==="forestBoar"){
+    if(target.hp<=0){
+      target.hitFlashTimer=0;
+      target.defeatTimer=FOREST_BOAR_DEFEAT_DURATION;
+    }else{
+      target.hitFlashTimer=0.16;
+    }
+  }
   spawnDamageText(target.x, target.y - 40, "-" + damage, "#ff6b6b");
   spawnHitSpark(target.x, target.y);
   screenShake = 8;
@@ -1159,6 +1213,7 @@ function attack(targetId=null) {
     if(target.kind==="templeBoss"){templeBosses[templeFloor]=true;player.coins+=25+templeFloor*10;bag.crystal=(bag.crystal||0)+2+templeFloor;bag.templeMosaic=(bag.templeMosaic||0)+1;progressNpcCrystal(2+templeFloor);addXP(35+templeFloor*10);updateUI();saveQuietly();showToast("نگهبان معبد شکست خورد! غنیمت کمیاب گرفتی 🏛️");}
     else if(target.kind==="templeSentinel"){addXP(10+templeFloor*2);if(Math.random()<.45&&bagCanAdd(1,"crystal"))bag.crystal=(bag.crystal||0)+1;updateUI();saveQuietly();showToast("نگهبان تالار شکست خورد!");}
     else if(target.kind==="guardian"){lootDrops.push({id:"drop-"+Date.now()+"-"+Math.random(),x:target.x+18,y:target.y+12,type:"crystal",qty:2,rarity:"rare"});player.coins+=10;bag.crystal=(bag.crystal||0)+2;progressNpcCrystal(2);const leveled=addXP(25);updateUI();saveQuietly();showToast(leveled?"نگهبان کریستالی شکست خورد! +۱۰ سکه و ۲ کریستال؛ سطح جدید ⭐":"نگهبان کریستالی شکست خورد! +۱۰ سکه، ۲ کریستال و ۲۵ تجربه 💎");}
+    else if(target.kind==="forestBoar"){player.coins+=6;const leveled=addXP(12);if(roll<.22)lootDrops.push({id:"drop-"+Date.now()+"-"+Math.random(),x:target.x+14,y:target.y+10,type:"potion",qty:1,rarity:"uncommon"});updateUI();saveQuietly();showToast(leveled?"گراز جنگلی شکست خورد! +۶ سکه و سطح جدید ⭐":"گراز جنگلی شکست خورد! +۶ سکه و ۱۲ تجربه 🐗");}
     else {quests.slime=Math.min(3,quests.slime+1);const leveled=addXP(15);if(roll<0.38)lootDrops.push({id:"drop-"+Date.now()+"-"+Math.random(),x:target.x+12,y:target.y+10,type:"coin",qty:3+Math.floor(Math.random()*5),rarity:"common"});else if(roll<0.62)lootDrops.push({id:"drop-"+Date.now()+"-"+Math.random(),x:target.x+12,y:target.y+10,type:"stone",qty:1,rarity:"common"});else if(roll<0.82)lootDrops.push({id:"drop-"+Date.now()+"-"+Math.random(),x:target.x+12,y:target.y+10,type:"iron",qty:1,rarity:"uncommon"});else if(roll<0.94)lootDrops.push({id:"drop-"+Date.now()+"-"+Math.random(),x:target.x+12,y:target.y+10,type:"potion",qty:1,rarity:"rare"});else lootDrops.push({id:"drop-"+Date.now()+"-"+Math.random(),x:target.x+12,y:target.y+10,type:"crystal",qty:1,rarity:"rare"});updateUI();saveQuietly();showToast(leveled?"اسلایم غار شکست خورد! سطح جدید ⭐":"اسلایم غار شکست خورد! +۱۵ تجربه؛ شاید غنیمت انداخته باشد 💎");}
   } else showToast("ضربه زدی! ❤️ جان دشمن: "+target.hp);
 }
@@ -1466,9 +1521,10 @@ function getWorldMapState(){
     {x:2310,y:900,label:"شهر سبز",color:"#8fc5d4",kind:"town"},
     {x:2080,y:1450,label:"غار",color:"#80cbd4",kind:"cave"},
     {x:MINE_ENTRANCE.x,y:MINE_ENTRANCE.y,label:"معدن",color:"#c9a56a",kind:"cave"},
-    {x:bridgeStage>=3?3000:2525,y:1710,label:bridgeStage>=3?"دروازه معبد":"پل باستانی",color:"#e2bd78",kind:"temple"}
+    {x:bridgeStage>=3?3000:2525,y:1710,label:bridgeStage>=3?"دروازه معبد":"پل باستانی",color:"#e2bd78",kind:"temple"},
+    ...enemies.filter(e=>e.alive&&e.kind==="forestBoar").map(e=>({x:e.x,y:e.y,label:"گراز",color:"#b77852",kind:"enemy"}))
   ];
-  return {key:"forest",title:"جنگل بزرگ",w:WORLD.w,h:WORLD.h,points,riverX:2700,legend:"🟡 تو • 🏡 خانه • 🧙 سامان • 🏘️ شهر • 🕳️ غار • 🌉 پل و معبد"};
+  return {key:"forest",title:"جنگل بزرگ",w:WORLD.w,h:WORLD.h,points,riverX:2700,legend:"🟡 تو • 🐗 گرازهای جنگلی • 🏡 خانه • 🧙 سامان • 🏘️ شهر • 🕳️ غار • 🌉 پل و معبد"};
 }
 function drawWorldMap(){
   const canvas=$("mapCanvas"),mapCtx=canvas.getContext("2d");
@@ -1786,18 +1842,40 @@ function update(dt) {
   if(debuffChanged)updateDebuffUI();
   const activeEnemies = templeMode ? templeEnemies : (caveMode || homeInterior || townMode) ? (caveMode ? caveEnemies : []) : enemies;
   for(const enemy of activeEnemies){
+    if(enemy.kind==="forestBoar"&&enemy.defeatTimer>0)
+      enemy.defeatTimer=Math.max(0,enemy.defeatTimer-dt);
+    if(enemy.hitFlashTimer>0)enemy.hitFlashTimer=Math.max(0,enemy.hitFlashTimer-dt);
     if(!enemy.alive){
+      if(enemy.kind==="forestBoar")enemy.walking=false;
       enemy.respawnTimer = Math.max(0, enemy.respawnTimer - dt);
-      if(enemy.respawnTimer <= 0 && enemy.kind!=="templeBoss"){ enemy.alive = true; enemy.hp = enemy.max; enemy.x = enemy.spawnX; enemy.y = enemy.spawnY; }
+      if(enemy.respawnTimer <= 0 && enemy.kind!=="templeBoss"){
+        if(enemy.kind==="forestBoar"){
+          const spawn=findForestBoarRespawnPosition(enemy);
+          if(spawn){
+            enemy.spawnX=spawn.x;enemy.spawnY=spawn.y;
+            enemy.alive=true;enemy.hp=enemy.max;enemy.x=spawn.x;enemy.y=spawn.y;enemy.walking=false;enemy.hitFlashTimer=0;enemy.defeatTimer=0;
+          }
+        }else{
+          enemy.alive=true;enemy.hp=enemy.max;enemy.x=enemy.spawnX;enemy.y=enemy.spawnY;
+        }
+      }
       continue;
     }
     const ex=player.x-enemy.x,ey=player.y-enemy.y,distance=Math.hypot(ex,ey)||1;
+    if(enemy.kind==="forestBoar"){
+      enemy.walking=false;
+      if(Math.abs(ex)>2)enemy.facing=ex<0?-1:1;
+    }
     let chaseSpeed = templeMode ? 56+templeFloor*6+(enemy.kind==="templeBoss"?12:0) : caveMode ? 48 : 72;
     if(enemy.kind==="worm")chaseSpeed=62;
+    if(enemy.kind==="forestBoar")chaseSpeed=58;
     if(enemy.kind==="fairy"){chaseSpeed=48;enemy.y+=Math.sin(animTime*4+enemy.spawnX*.01)*13*dt;}
     if(enemy.kind==="mimic")chaseSpeed=34;
     const attackRange=enemy.kind==="fairy"?48:enemy.kind==="mimic"?42:30;
-    if(distance<300&&distance>attackRange){enemy.x+=ex/distance*chaseSpeed*dt;enemy.y+=ey/distance*chaseSpeed*dt;}
+    if(distance<300&&distance>attackRange){
+      if(enemy.kind==="forestBoar")enemy.walking=true;
+      enemy.x+=ex/distance*chaseSpeed*dt;enemy.y+=ey/distance*chaseSpeed*dt;
+    }
     else if(distance<=attackRange&&damageCooldown<=0){
       const armorLevel=Math.max(0,Math.min(2,player.armorLevel||0));
       const baseDamage=templeMode?(enemy.kind==="templeBoss"?1.15+templeFloor*.24:.8+templeFloor*.13):enemy.kind==="mimic"?2.4:enemy.kind==="fairy"?1.5:enemy.kind==="worm"?1.2:1;
@@ -3487,6 +3565,58 @@ function drawRock(r) {
  ctx.fillStyle="#303b38";ctx.fillRect(x-3,y-5,2,7);ctx.fillRect(x+13,y-7,2,4);
  ctx.strokeStyle="rgba(25,36,33,.55)";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x+1,y-12);ctx.lineTo(x-2,y-7);ctx.lineTo(x+1,y-3);ctx.stroke();
 }
+const FOREST_BOAR_DEFEAT_DURATION = 0.52;
+const FOREST_BOAR_PALETTES = {
+  normal:{farLeg:"#30251d",bodyDark:"#332a22",body:"#62442f",bodyLight:"#80583a",head:"#4a3326",snout:"#6b4930",nose:"#3b2b22",ear:"#2b241f",tusk:"#e8d7b4",eye:"#f0d18a",nearLeg:"#493326",hoof:"#8b6240"},
+  hit:{farLeg:"#c9a68e",bodyDark:"#b08d76",body:"#e4c2a5",bodyLight:"#f1d9bf",head:"#c49f84",snout:"#dfb99a",nose:"#765d4e",ear:"#9c7a64",tusk:"#fff0cf",eye:"#fff2c2",nearLeg:"#b58f77",hoof:"#ead0b4"}
+};
+function isForestBoarRenderable(e) {
+  return e.kind==="forestBoar"&&(e.alive||(e.defeatTimer||0)>0);
+}
+function drawForestBoar(e) {
+  const x=e.x-camera.x,y=e.y-camera.y,phase=animTime*12+e.spawnX*.01;
+  const defeated=!e.alive&&(e.defeatTimer||0)>0;
+  const progress=defeated?Math.max(0,Math.min(1,1-e.defeatTimer/FOREST_BOAR_DEFEAT_DURATION)):0;
+  const alpha=defeated?Math.max(.12,1-progress*.88):1;
+  const palette=(e.hitFlashTimer||0)>0?FOREST_BOAR_PALETTES.hit:FOREST_BOAR_PALETTES.normal;
+  const stride=e.walking?Math.round(Math.sin(phase)*2):0;
+  const bob=e.walking?Math.round(Math.abs(Math.sin(phase))*1.4):0;
+  const facing=e.facing===-1?-1:1;
+  const rearFar=-stride,rearNear=stride,frontFar=stride,frontNear=-stride;
+  ctx.save();ctx.globalAlpha=alpha*.52;
+  ctx.fillStyle="rgba(10,18,12,.34)";
+  ctx.beginPath();ctx.ellipse(x,y+13,23,7,0,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+  ctx.save();ctx.globalAlpha=alpha;
+  ctx.translate(x,y+bob+progress*5);
+  if(defeated)ctx.rotate((facing===-1?-1:1)*progress*.95);
+  ctx.scale(facing,1);
+  if(defeated)ctx.scale(1,1-progress*.42);
+  // Far legs sit behind the body; the diagonal pair alternates during the trot.
+  ctx.fillStyle=palette.farLeg;
+  ctx.fillRect(-14,6+rearFar,5,10);ctx.fillRect(7,5+frontFar,5,11);
+  ctx.fillStyle=palette.bodyDark;ctx.fillRect(-19,-11,34,20);
+  ctx.fillStyle=palette.body;ctx.fillRect(-16,-17,27,12);
+  ctx.fillStyle=palette.bodyLight;ctx.fillRect(-11,-18,16,5);
+  ctx.fillStyle=palette.head;ctx.fillRect(7,-17,15,15);
+  ctx.fillStyle=palette.snout;ctx.fillRect(15,-13,10,9);
+  ctx.fillStyle=palette.nose;ctx.fillRect(19,-9,8,5);
+  ctx.fillStyle=palette.ear;ctx.fillRect(8,-25,7,10);ctx.fillRect(16,-23,6,8);
+  ctx.fillStyle=palette.tusk;ctx.fillRect(18,-4,3,6);
+  ctx.fillStyle=palette.eye;ctx.fillRect(15,-15,3,3);
+  // Near legs move opposite the far pair, with small pixel-stepped hoof highlights.
+  ctx.fillStyle=palette.nearLeg;
+  ctx.fillRect(-7,6+rearNear,5,10);ctx.fillRect(14,5+frontNear,5,11);
+  ctx.fillStyle=palette.hoof;
+  ctx.fillRect(-14,7+rearFar,3,3);ctx.fillRect(7,6+frontFar,3,3);
+  ctx.fillRect(-7,7+rearNear,3,3);ctx.fillRect(14,6+frontNear,3,3);
+  ctx.restore();
+  if(e.alive){
+    ctx.fillStyle="#1c211c";ctx.fillRect(x-20,y-31,40,5);
+    ctx.fillStyle="#d86f58";ctx.fillRect(x-19,y-30,38*Math.max(0,e.hp/e.max),3);
+  }
+}
+
 function drawIron(r) {
  drawRock(r);const x=r.x-camera.x,y=r.y-camera.y;
  ctx.fillStyle="#9b593e";ctx.fillRect(x-7,y-6,6,5);ctx.fillRect(x+5,y+1,7,5);
@@ -4154,7 +4284,7 @@ function draw() {
     else if(MINE_ORES[r.type]) drawOreNode(r);
   }
   const visibleEnemies = caveMode ? caveEnemies : enemies;
-  for(const e of visibleEnemies){if(!e.alive)continue;if(e.x<camera.x-60||e.x>camera.x+viewW+60||e.y<camera.y-60||e.y>camera.y+viewH+60)continue;if(e.kind==="slime")drawSlime(e);else if(e.kind==="mimic")drawMimic(e);else if(e.kind==="worm")drawWorm(e);else if(e.kind==="fairy")drawFairy(e);else drawCrystalGuardian(e);}
+  for(const e of visibleEnemies){if(!e.alive&&!isForestBoarRenderable(e))continue;if(e.x<camera.x-60||e.x>camera.x+viewW+60||e.y<camera.y-60||e.y>camera.y+viewH+60)continue;if(e.kind==="slime")drawSlime(e);else if(e.kind==="mimic")drawMimic(e);else if(e.kind==="worm")drawWorm(e);else if(e.kind==="fairy")drawFairy(e);else if(e.kind==="forestBoar"&&isForestBoarRenderable(e))drawForestBoar(e);else if(e.alive)drawCrystalGuardian(e);}
   drawLootDrops();
   if(!caveMode) drawForestNpc();
   if(!caveMode){const sx=2310-camera.x,sy=900-camera.y;ctx.fillStyle="#65452c";ctx.fillRect(sx-4,sy-2,8,50);ctx.fillStyle="#b77b3e";ctx.fillRect(sx-43,sy-38,86,34);ctx.strokeStyle="#f0d49a";ctx.lineWidth=3;ctx.strokeRect(sx-43,sy-38,86,34);ctx.fillStyle="#fff0c2";ctx.font="bold 13px Tahoma";ctx.textAlign="center";ctx.fillText("شهر سبز",sx,sy-16);ctx.textAlign="start";}
